@@ -52,6 +52,28 @@ var sqlCallIdents = map[string]map[string]int{
 		"Prepare":         0,
 		"PrepareContext":  1,
 	},
+	"*github.com/jmoiron/sqlx.DB": {
+		"Exec":       0,
+		"Query":      0,
+		"Queryx":     0,
+		"QueryRowx":  0,
+		"Select":     1,
+		"Get":        1,
+		"Preparex":   0,
+		"NamedQuery": 0,
+		"NamedExec":  0,
+	},
+	"*github.com/jmoiron/sqlx.Tx": {
+		"Exec":       0,
+		"Query":      0,
+		"Queryx":     0,
+		"QueryRowx":  0,
+		"Select":     1,
+		"Get":        1,
+		"Preparex":   0,
+		"NamedQuery": 0,
+		"NamedExec":  0,
+	},
 }
 
 // findQueryArg locates the argument taking raw SQL

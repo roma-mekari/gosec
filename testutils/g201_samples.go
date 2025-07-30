@@ -398,4 +398,169 @@ func main() {
 	defer stmt.Close()
 }
 `}, 0, gosec.NewConfig()},
+	{[]string{`
+// sqlx format string injection via Query
+package main
+
+import (
+	"fmt"
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	q := fmt.Sprintf("SELECT * FROM foo where name = '%s'", os.Args[1])
+	rows, err := db.Query(q)
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx format string injection via Queryx
+package main
+
+import (
+	"fmt"
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	q := fmt.Sprintf("SELECT * FROM foo where name = '%s'", os.Args[1])
+	rows, err := db.Queryx(q)
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx format string injection via Select
+package main
+
+import (
+	"fmt"
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	var users []string
+	q := fmt.Sprintf("SELECT name FROM users where id = '%s'", os.Args[1])
+	err = db.Select(&users, q)
+	if err != nil {
+		panic(err)
+	}
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx format string injection via Get
+package main
+
+import (
+	"fmt"
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	var user string
+	q := fmt.Sprintf("SELECT name FROM users where id = '%s'", os.Args[1])
+	err = db.Get(&user, q)
+	if err != nil {
+		panic(err)
+	}
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx format string injection via NamedQuery
+package main
+
+import (
+	"fmt"
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	q := fmt.Sprintf("SELECT * FROM foo where name = '%s'", os.Args[1])
+	rows, err := db.NamedQuery(q, map[string]interface{}{})
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx format string injection via transaction Query
+package main
+
+import (
+	"fmt"
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	tx, err := db.Beginx()
+	if err != nil {
+		panic(err)
+	}
+	defer tx.Rollback()
+	q := fmt.Sprintf("SELECT * FROM foo where name = '%s'", os.Args[1])
+	rows, err := tx.Query(q)
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+	tx.Commit()
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx false positive - safe parameterized query
+package main
+
+import (
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	var users []string
+	err = db.Select(&users, "SELECT name FROM users where id = ?", os.Args[1])
+	if err != nil {
+		panic(err)
+	}
+}
+`}, 0, gosec.NewConfig()},
 }

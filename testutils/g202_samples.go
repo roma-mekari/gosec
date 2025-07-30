@@ -279,4 +279,198 @@ func main() {
 	fmt.Println(result)
 }
 `}, 0, gosec.NewConfig()},
+	{[]string{`
+// sqlx string concatenation injection via Query
+package main
+
+import (
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	rows, err := db.Query("SELECT * FROM foo WHERE name = " + os.Args[1])
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx string concatenation injection via Queryx
+package main
+
+import (
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	rows, err := db.Queryx("SELECT * FROM foo WHERE name = " + os.Args[1])
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx string concatenation injection via Select
+package main
+
+import (
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	var users []string
+	err = db.Select(&users, "SELECT name FROM users WHERE id = " + os.Args[1])
+	if err != nil {
+		panic(err)
+	}
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx string concatenation injection via Get
+package main
+
+import (
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	var user string
+	err = db.Get(&user, "SELECT name FROM users WHERE id = " + os.Args[1])
+	if err != nil {
+		panic(err)
+	}
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx string concatenation injection via Exec
+package main
+
+import (
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	_, err = db.Exec("INSERT INTO users (name) VALUES ('" + os.Args[1] + "')")
+	if err != nil {
+		panic(err)
+	}
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx string concatenation injection via NamedExec
+package main
+
+import (
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	_, err = db.NamedExec("INSERT INTO users (name) VALUES ('" + os.Args[1] + "')", map[string]interface{}{})
+	if err != nil {
+		panic(err)
+	}
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx string concatenation injection via transaction
+package main
+
+import (
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	tx, err := db.Beginx()
+	if err != nil {
+		panic(err)
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query("SELECT * FROM foo WHERE name = " + os.Args[1])
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+	tx.Commit()
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx multiple string concatenation
+package main
+
+import (
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	rows, err := db.Query("SELECT * FROM foo" + " WHERE name = " + os.Args[1])
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// sqlx false positive - constant concatenation
+package main
+
+import (
+	"github.com/jmoiron/sqlx"
+)
+
+const tableName = "users"
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	var users []string
+	err = db.Select(&users, "SELECT * FROM " + tableName + " WHERE active = 1")
+	if err != nil {
+		panic(err)
+	}
+}
+`}, 0, gosec.NewConfig()},
 }
