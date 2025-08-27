@@ -563,4 +563,77 @@ func main(){
 	}
 }
 `}, 0, gosec.NewConfig()},
+	{[]string{`
+// Multi-step format string injection - should be detected
+package main
+
+import (
+	"database/sql"
+	"fmt"
+	"os"
+)
+
+func main(){
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	query := "SELECT * FROM users WHERE active = 1"
+	query = fmt.Sprintf("%s AND user_id IN (%s)", query, os.Args[1])
+	rows, err := db.Query(query)
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// Multi-step format string with sqlx - should be detected
+package main
+
+import (
+	"fmt"
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	countQuery := "SELECT COUNT(*) FROM activity WHERE company_id = ?"
+	countQuery = fmt.Sprintf("%s AND page IN (%s)", countQuery, os.Args[1])
+	var count int
+	err = db.Get(&count, countQuery, 123)
+	if err != nil {
+		panic(err)
+	}
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// Multi-step format string - safe constant concatenation
+package main
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+const userFilter = "active = 1"
+
+func main(){
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	query := "SELECT * FROM users WHERE "
+	query = fmt.Sprintf("%s%s", query, userFilter)
+	rows, err := db.Query(query)
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+}
+`}, 0, gosec.NewConfig()},
 }

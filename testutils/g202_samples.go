@@ -473,4 +473,76 @@ func main(){
 	}
 }
 `}, 0, gosec.NewConfig()},
+	{[]string{`
+// Multi-step concatenation injection - should be detected
+package main
+
+import (
+	"database/sql"
+	"os"
+)
+
+func main(){
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	query := "SELECT * FROM activity WHERE company_id = ?"
+	query = query + " AND user_id IN (" + os.Args[1] + ")"
+	rows, err := db.Query(query, 123)
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// Multi-step concatenation with sqlx - should be detected
+package main
+
+import (
+	"os"
+	"github.com/jmoiron/sqlx"
+)
+
+func main(){
+	db, err := sqlx.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	countQuery := "SELECT COUNT(*) FROM activity WHERE company_id = ?"
+	countQuery = countQuery + " AND page IN (" + os.Args[1] + ")"
+	var count int
+	err = db.Get(&count, countQuery, 123)
+	if err != nil {
+		panic(err)
+	}
+}
+`}, 1, gosec.NewConfig()},
+	{[]string{`
+// Multi-step concatenation - safe constant concatenation  
+package main
+
+import (
+	"database/sql"
+)
+
+const userFilter = " AND active = 1"
+const orderClause = " ORDER BY created_at DESC"
+
+func main(){
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	query := "SELECT * FROM users WHERE id > 0"
+	query = query + userFilter
+	query = query + orderClause
+	rows, err := db.Query(query)
+	if err != nil {
+		panic(err)
+	}
+	defer rows.Close()
+}
+`}, 0, gosec.NewConfig()},
 }

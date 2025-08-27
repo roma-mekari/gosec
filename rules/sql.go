@@ -159,6 +159,8 @@ func (s *sqlStatement) MatchPatterns(str string) bool {
 
 type sqlStrConcat struct {
 	sqlStatement
+	// Track variables containing SQL queries across assignments
+	sqlVariables map[string]bool
 }
 
 func (s *sqlStrConcat) ID() string {
@@ -204,6 +206,94 @@ func (s *sqlStrConcat) checkObject(n *ast.Ident, c *gosec.Context) bool {
 		}
 	}
 	return false
+}
+
+// trackSQLVariable marks a variable as containing SQL content
+func (s *sqlStrConcat) trackSQLVariable(varName string) {
+	if s.sqlVariables == nil {
+		s.sqlVariables = make(map[string]bool)
+	}
+	s.sqlVariables[varName] = true
+}
+
+// isSQLVariable checks if a variable is tracked as containing SQL
+func (s *sqlStrConcat) isSQLVariable(varName string) bool {
+	if s.sqlVariables == nil {
+		return false
+	}
+	return s.sqlVariables[varName]
+}
+
+// checkMultiStepConcatenation detects multi-step SQL concatenation patterns
+func (s *sqlStrConcat) checkMultiStepConcatenation(stmt *ast.AssignStmt, ctx *gosec.Context) (*issue.Issue, error) {
+	if len(stmt.Lhs) != 1 || len(stmt.Rhs) != 1 {
+		return nil, nil
+	}
+
+	// Check if left-hand side is an identifier (variable being assigned)
+	lhsIdent, ok := stmt.Lhs[0].(*ast.Ident)
+	if !ok {
+		return nil, nil
+	}
+
+	// Check if right-hand side is a binary expression (concatenation)
+	rhsBinary, ok := stmt.Rhs[0].(*ast.BinaryExpr)
+	if !ok {
+		return nil, nil
+	}
+
+	operands := gosec.GetBinaryExprOperands(rhsBinary)
+	if len(operands) < 2 {
+		return nil, nil
+	}
+
+	// Check if any operand references the same variable being assigned (self-concatenation)
+	// or if any operand is a known SQL variable
+	var sqlFound, userInputFound bool
+
+	for _, op := range operands {
+		if opIdent, ok := op.(*ast.Ident); ok {
+			// Check if this operand is the same variable being assigned (e.g., query = query + ...)
+			if opIdent.Name == lhsIdent.Name {
+				// Check if this variable already contains SQL
+				if s.isSQLVariable(lhsIdent.Name) {
+					sqlFound = true
+				}
+				continue
+			}
+
+			// Check if this operand is a tracked SQL variable
+			if s.isSQLVariable(opIdent.Name) {
+				sqlFound = true
+				continue
+			}
+
+			// Check if this is user input (not a constant)
+			if !s.checkObject(opIdent, ctx) {
+				userInputFound = true
+			}
+		} else if basicLit, ok := op.(*ast.BasicLit); ok {
+			// Check if this literal contains SQL keywords
+			if str, err := gosec.GetString(basicLit); err == nil {
+				if s.MatchPatterns(str) {
+					sqlFound = true
+				}
+			}
+		}
+	}
+
+	// If we found SQL content being concatenated with user input
+	if sqlFound && userInputFound {
+		s.trackSQLVariable(lhsIdent.Name) // Track this variable as containing SQL
+		return ctx.NewIssue(rhsBinary, s.ID(), s.What, s.Severity, s.Confidence), nil
+	}
+
+	// If we found SQL content, track the variable
+	if sqlFound {
+		s.trackSQLVariable(lhsIdent.Name)
+	}
+
+	return nil, nil
 }
 
 // checkQuery verifies if the query parameters is a string concatenation
@@ -262,6 +352,12 @@ func (s *sqlStrConcat) checkQuery(call *ast.CallExpr, ctx *gosec.Context) (*issu
 func (s *sqlStrConcat) Match(n ast.Node, ctx *gosec.Context) (*issue.Issue, error) {
 	switch stmt := n.(type) {
 	case *ast.AssignStmt:
+		// First check for multi-step concatenation patterns
+		if issue, err := s.checkMultiStepConcatenation(stmt, ctx); issue != nil || err != nil {
+			return issue, err
+		}
+
+		// Then check for existing single-step patterns
 		for _, expr := range stmt.Rhs {
 			if sqlQueryCall, ok := expr.(*ast.CallExpr); ok && s.ContainsCallExpr(expr, ctx) != nil {
 				return s.checkQuery(sqlQueryCall, ctx)
@@ -291,6 +387,7 @@ func NewSQLStrConcat(id string, _ gosec.Config) (gosec.Rule, []ast.Node) {
 			},
 			CallList: gosec.NewCallList(),
 		},
+		sqlVariables: make(map[string]bool),
 	}
 
 	for s, si := range sqlCallIdents {
@@ -307,6 +404,8 @@ type sqlStrFormat struct {
 	fmtCalls      gosec.CallList
 	noIssue       gosec.CallList
 	noIssueQuoted gosec.CallList
+	// Track variables containing SQL queries across assignments
+	sqlVariables map[string]bool
 }
 
 // see if we can figure out what it is
@@ -327,6 +426,110 @@ func (s *sqlStrFormat) constObject(e ast.Expr, c *gosec.Context) bool {
 		}
 	}
 	return false
+}
+
+// trackSQLVariable marks a variable as containing SQL content
+func (s *sqlStrFormat) trackSQLVariable(varName string) {
+	if s.sqlVariables == nil {
+		s.sqlVariables = make(map[string]bool)
+	}
+	s.sqlVariables[varName] = true
+}
+
+// isSQLVariable checks if a variable is tracked as containing SQL
+func (s *sqlStrFormat) isSQLVariable(varName string) bool {
+	if s.sqlVariables == nil {
+		return false
+	}
+	return s.sqlVariables[varName]
+}
+
+// checkMultiStepFormatting detects multi-step SQL formatting patterns like:
+// query = fmt.Sprintf("%s AND field = %s", query, userInput)
+func (s *sqlStrFormat) checkMultiStepFormatting(stmt *ast.AssignStmt, ctx *gosec.Context) (*issue.Issue, error) {
+	if len(stmt.Lhs) != 1 || len(stmt.Rhs) != 1 {
+		return nil, nil
+	}
+
+	// Check if left-hand side is an identifier (variable being assigned)
+	lhsIdent, ok := stmt.Lhs[0].(*ast.Ident)
+	if !ok {
+		return nil, nil
+	}
+
+	// Check if right-hand side is a fmt.Sprintf call
+	rhsCall, ok := stmt.Rhs[0].(*ast.CallExpr)
+	if !ok {
+		return nil, nil
+	}
+
+	// Check if this is a fmt formatting call
+	if s.fmtCalls.ContainsPkgCallExpr(rhsCall, ctx, false) == nil {
+		return nil, nil
+	}
+
+	if len(rhsCall.Args) < 1 {
+		return nil, nil
+	}
+
+	// Check the format string
+	var formatter string
+	if arg, err := gosec.GetString(rhsCall.Args[0]); err == nil {
+		formatter = arg
+	} else {
+		return nil, nil
+	}
+
+	// Check if the format string contains SQL patterns
+	var sqlFound bool
+	if s.MatchPatterns(formatter) {
+		sqlFound = true
+	}
+
+	// Check format arguments for SQL variables and user input
+	var existingSQLFound, userInputFound bool
+	if len(rhsCall.Args) > 1 {
+		for _, arg := range rhsCall.Args[1:] {
+			if argIdent, ok := arg.(*ast.Ident); ok {
+				// Check if this argument is the same variable being assigned (self-reference)
+				if argIdent.Name == lhsIdent.Name {
+					if s.isSQLVariable(lhsIdent.Name) {
+						existingSQLFound = true
+					}
+					continue
+				}
+
+				// Check if this argument is a tracked SQL variable
+				if s.isSQLVariable(argIdent.Name) {
+					existingSQLFound = true
+					continue
+				}
+
+				// Check if this is user input (not a constant)
+				if !s.constObject(arg, ctx) {
+					userInputFound = true
+				}
+			} else {
+				// Non-identifier arguments (like function calls, struct fields) are considered user input
+				if s.noIssueQuoted.ContainsPkgCallExpr(arg, ctx, true) == nil {
+					userInputFound = true
+				}
+			}
+		}
+	}
+
+	// If we found SQL formatting with user input, this is a potential injection
+	if (sqlFound || existingSQLFound) && userInputFound {
+		s.trackSQLVariable(lhsIdent.Name) // Track this variable as containing SQL
+		return ctx.NewIssue(rhsCall, s.ID(), s.What, s.Severity, s.Confidence), nil
+	}
+
+	// If we found SQL content, track the variable
+	if sqlFound || existingSQLFound {
+		s.trackSQLVariable(lhsIdent.Name)
+	}
+
+	return nil, nil
 }
 
 func (s *sqlStrFormat) checkQuery(call *ast.CallExpr, ctx *gosec.Context) (*issue.Issue, error) {
@@ -413,6 +616,12 @@ func (s *sqlStrFormat) checkFormatting(n ast.Node, ctx *gosec.Context) *issue.Is
 func (s *sqlStrFormat) Match(n ast.Node, ctx *gosec.Context) (*issue.Issue, error) {
 	switch stmt := n.(type) {
 	case *ast.AssignStmt:
+		// First check for multi-step formatting patterns
+		if issue, err := s.checkMultiStepFormatting(stmt, ctx); issue != nil || err != nil {
+			return issue, err
+		}
+
+		// Then check for existing single-step patterns
 		for _, expr := range stmt.Rhs {
 			if call, ok := expr.(*ast.CallExpr); ok {
 				selector, ok := call.Fun.(*ast.SelectorExpr)
@@ -446,6 +655,7 @@ func NewSQLStrFormat(id string, _ gosec.Config) (gosec.Rule, []ast.Node) {
 		fmtCalls:      gosec.NewCallList(),
 		noIssue:       gosec.NewCallList(),
 		noIssueQuoted: gosec.NewCallList(),
+		sqlVariables:  make(map[string]bool),
 		sqlStatement: sqlStatement{
 			patterns: []*regexp.Regexp{
 				regexp.MustCompile("(?i)(SELECT|DELETE|INSERT|UPDATE|INTO|FROM|WHERE)( |\n|\r|\t)"),
